@@ -1,3 +1,3 @@
-# COD-837 local QA
+# COD-837 QA
 
-Updated documentation-only fixture for the pull_request synchronize acceptance event.
+Third documentation-only update to verify the real QA pull_request synchronize webhook.
