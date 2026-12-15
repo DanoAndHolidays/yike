@@ -1,31 +1,13 @@
 <script setup>
+import { ref } from 'vue'
+import { useVidStore } from '@/stores/user'
 import Header from './components/Header.vue'
 import Page from '../Home/components/Page.vue'
 
-import { onMounted, ref } from 'vue'
+defineOptions({ name: 'DramaDetail' })
 
-const emit = defineEmits(['return'])
-
-defineOptions({
-    name: 'Detail',
-})
-import { useVidStore } from '@/stores/user'
-const vidStore = useVidStore()
-const vid = vidStore.getVid
-
-// const vid = ref(10010)
-const allEpisodeList = ref([])
-
-import { getAllEpisode } from '@/apis/play'
-const getAllEpisodeList = async (vid, page, limit) => {
-    let res = await getAllEpisode(vid, page, limit)
-    allEpisodeList.value = await res.data.data.data[0]
-    // console.log(allEpisodeList.value)
-}
-
-onMounted(() => {
-    getAllEpisodeList(vid ?? 10009, 1, 1000)
-})
+const vid = useVidStore().getVid
+const firstEpisode = ref(null)
 </script>
 
 <template>
@@ -41,14 +23,15 @@ onMounted(() => {
                 </div>
             </div>
             <Header
+                v-if="firstEpisode"
                 :vid="vid"
-                :episode_total="allEpisodeList.episode_total"
-                :title="allEpisodeList.title"
-                :img="allEpisodeList.img"
+                :episode_total="firstEpisode.episode_total"
+                :title="firstEpisode.title"
+                :img="firstEpisode.img"
             />
         </div>
         <div class="page">
-            <Page :vid="vid" :size="true" />
+            <Page :vid="vid" :size="true" @loaded="firstEpisode = $event" />
         </div>
     </div>
 </template>

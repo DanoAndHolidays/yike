@@ -1,18 +1,12 @@
 <script setup>
-import { ref } from 'vue'
-import { applog } from '@/utils/applog.ts'
-import router from '@/router'
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
-// 默认首页
-const tabBarIndex = ref(0)
-const handleClick = (index) => {
-    tabBarIndex.value = index
-    applog(`跳转至第${index}页`)
-
-    const routeLink = ref(['/', '/category', '/upload', '/episode', '/mine'])
-
-    router.push(routeLink.value[index])
-}
+const route = useRoute()
+const router = useRouter()
+const tabs = ['Home', 'Category', 'Upload', 'Episode', 'Mine']
+const tabBarIndex = computed(() => tabs.indexOf(route.name === 'Login' ? 'Mine' : route.name))
+const handleClick = (index) => router.push({ name: tabs[index] })
 </script>
 
 <template>

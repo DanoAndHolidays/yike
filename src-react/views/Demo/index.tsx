@@ -1,76 +1,49 @@
-import type { FC } from 'react'
-import { Suspense } from 'react'
+import { Suspense, useState, type FC } from 'react'
 import { Button, Space, Card, Typography, Tag, Divider } from '@arco-design/web-react'
-import creatMessge from '../../components/message'
-
-const { Text } = Typography
-
-import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import axios from 'axios'
-
-// 我们自己实现的useQuery钩子和这个库中的具有一样的参数，可以直接替换
-// import { useQuery } from 'react-query'
 import useQuery from '../../hooks/useQuery'
-import { dividerProps } from 'element-plus'
 
-// 用React Hooks获取数据
+const { Text } = Typography
 const API = 'https://hn.algolia.com/api/v1/search'
-
-// type searchRes = {
-//     query?: string
-//     hitsPerPage?: number
-//     hits?: Story
-//     params?: string
-// }
 
 type Story = {
     objectID: string
     title: string
-    url: string
+    url?: string | null
 }
 
-creatMessge('test')
-
 const App = () => {
-    // const [data, setData] = useState<Story[]>([])
-    // const [allData, setAllData] = useState<searchRes>({})
-
     const [search, setSearch] = useState<string>('')
     const [activeSearch, setActiveSearch] = useState<string>('react')
 
-    // const [isLoading, setIsLoading] = useState<boolean>(false)
-    // const [isError, setIsError] = useState<boolean>(false)
-
-    // 使用自定义的hook将请求的逻辑封装在一个单独的文件中
-    // 在这之后又改造了其通用性，看的脑壳痛
     const { data, isLoading, isError } = useQuery<Story[]>({
-        // 这个就是重新请求的依赖
         queryKey: [activeSearch],
-
-        // 这个是请求的函数
-        queryFn: async () => {
-            const result = await axios(`${API}?query=${activeSearch}`)
-
-            return result.data.hits
+        queryFn: async (signal) => {
+            const { data } = await axios.get<{ hits?: unknown }>(API, {
+                params: { query: activeSearch },
+                signal,
+            })
+            if (!Array.isArray(data?.hits)) {
+                throw new Error('Invalid search response')
+            }
+            return data.hits.filter(
+                (hit): hit is Story =>
+                    typeof hit?.objectID === 'string' &&
+                    typeof hit.title === 'string' &&
+                    (hit.url == null || typeof hit.url === 'string'),
+            )
         },
-
-        // 这个是没有请求前，data的初始值
         initialData: [],
     })
-
-    // 这里的功能其实没有多难，但是洋洋洒洒写了140多行了。理解起来也很费劲了，两个月以后的自己肯定是记不住了。
-    // 这里的写法就和项目中的实际代码强度几乎一致了
 
     const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         setSearch(e.target.value)
     }
 
     const handleSearchSubmit = (e: React.FormEvent<HTMLFormElement>) => {
-        setActiveSearch(search)
-        setSearch(search)
-
         e.preventDefault()
+        setActiveSearch(search)
     }
     // https://www.robinwieruch.de/react-hooks-fetch-data/ 教程地址
     return (
@@ -80,19 +53,19 @@ const App = () => {
                 <button type="submit">Search</button>
             </form>
 
-            {isError && <div>Something went wrong...</div>}
-
-            <ul>
-                {isLoading ? (
-                    <div>Loading...</div>
-                ) : (
-                    data.map((item) => (
+            {isError ? (
+                <div>Something went wrong...</div>
+            ) : isLoading ? (
+                <div>Loading...</div>
+            ) : (
+                <ul>
+                    {data.map((item) => (
                         <li key={item.objectID}>
-                            <a href={item.url}>{item.title}</a>
+                            <a href={item.url ?? undefined}>{item.title}</a>
                         </li>
-                    ))
-                )}
-            </ul>
+                    ))}
+                </ul>
+            )}
         </>
     )
 }
@@ -138,11 +111,7 @@ const Demo: FC = () => {
                     <Divider />
 
                     <div style={{ textAlign: 'center' }}>
-                        <Button
-                            type="outline"
-                            size="large"
-                            onClick={() => navigate('/tree-demo')}
-                        >
+                        <Button type="outline" size="large" onClick={() => navigate('/tree-demo')}>
                             查看树形虚拟滚动 Demo (100k 节点)
                         </Button>
                     </div>

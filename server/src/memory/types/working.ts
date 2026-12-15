@@ -23,18 +23,21 @@ export class WorkingMemory {
      * @returns 返回添加记忆的id
      */
     add(memoryItem: MemoryItem) {
-        // 清理过期记忆
-        this.expireOldMemories()
-
-        if (this.memories.length >= this.maxCapicity) {
-            // TODO
-            // 管理容量，再次清理
-            // 暂时暴力清除多余的
-            this.memories = this.memories.slice(0, this.maxCapicity)
+        if (!Number.isInteger(this.maxCapicity) || this.maxCapicity < 1) {
+            throw new RangeError('工作记忆容量必须为正整数')
+        }
+        const cutoff = this.expireOldMemories()
+        if (!Number.isFinite(memoryItem.timestamp) || memoryItem.timestamp <= cutoff) {
+            throw new RangeError('工作记忆的时间戳无效或已过期')
         }
 
-        this.memories.push(memoryItem)
+        this.memories = [...this.memories, memoryItem].slice(-this.maxCapicity)
         return memoryItem.id
+    }
+
+    getActiveMemories(): MemoryItem[] {
+        this.expireOldMemories()
+        return this.memories.slice()
     }
 
     /**
@@ -47,6 +50,7 @@ export class WorkingMemory {
     retrieve(query: string, limit: number, options?: Record<string, any>): MemoryItem[] {
         // 清理过期记忆
         this.expireOldMemories()
+        if (limit <= 0) return []
 
         // 计算每个记忆的相关性分数
         const scoredMemories: Array<{ score: number; memory: MemoryItem }> = []
@@ -85,7 +89,7 @@ export class WorkingMemory {
     private calculateKeywordScore(query: string, content: string): number {
         if (!query || !content) return 0
 
-        const queryWords = query.toLowerCase().split(/\s+/)
+        const queryWords = query.toLowerCase().split(/\s+/).filter(Boolean)
         const contentLower = content.toLowerCase()
 
         let matchCount = 0
@@ -112,10 +116,12 @@ export class WorkingMemory {
     /**
      * 清理过期记忆
      */
-    private expireOldMemories(): void {
-        const now = Date.now()
-        const maxAgeMs = this.maxAgeMinutes * 60 * 1000
-
-        this.memories = this.memories.filter((memory) => now - memory.timestamp < maxAgeMs)
+    private expireOldMemories(): number {
+        if (!Number.isFinite(this.maxAgeMinutes) || this.maxAgeMinutes <= 0) {
+            throw new RangeError('工作记忆有效期必须为正数')
+        }
+        const cutoff = Date.now() - this.maxAgeMinutes * 60_000
+        this.memories = this.memories.filter((memory) => memory.timestamp > cutoff)
+        return cutoff
     }
 }

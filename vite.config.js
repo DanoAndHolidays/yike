@@ -98,59 +98,6 @@ export default defineConfig(({ mode }) => {
                     react: fileURLToPath(new URL('./src-react/index.html', import.meta.url)),
                 },
                 external: ['video.js'],
-                output: {
-                    dir: 'dist',
-                    manualChunks(id) {
-                        if (id.includes('node_modules')) {
-                            // 按优先级从高到低匹配
-
-                            // UI 组件库
-                            if (id.includes('/element-plus/') || id.includes('/element-ui/')) {
-                                // 将组件和工具库分开
-                                if (id.includes('/components/') || id.includes('/es/components/')) {
-                                    return 'element-components'
-                                } else if (id.includes('/hooks/') || id.includes('/utils/')) {
-                                    return 'element-utils'
-                                } else {
-                                    return 'element-core'
-                                }
-                            }
-
-                            // 路由和状态管理
-                            if (id.includes('/vue-router/') || id.includes('/pinia/')) {
-                                return 'vue-ecosystem'
-                            }
-                            if (id.includes('vue')) {
-                                return 'vue-chunks'
-                            }
-                            // 工具库 - 按库名精确匹配
-                            if (id.includes('/lodash/') || id.includes('/lodash-es/')) {
-                                return 'lodash-utils'
-                            }
-
-                            if (id.includes('/axios/')) {
-                                return 'axios-http'
-                            }
-
-                            // 媒体相关
-                            if (id.includes('/video.js/') || id.includes('/videojs/')) {
-                                return 'video-player'
-                            }
-
-                            if (id.includes('/@videojs/') || id.includes('/m3u8-parser/')) {
-                                return 'video-utils'
-                            }
-
-                            // VueUse 工具集
-                            if (id.includes('/@vueuse/')) {
-                                return 'vueuse-utils'
-                            }
-
-                            // 剩余的第三方库
-                            return 'vendor-other'
-                        }
-                    },
-                },
             },
         },
     }

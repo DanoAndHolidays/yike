@@ -1,7 +1,7 @@
 import { Tool } from '../base'
-import { ToolRegistry } from '../registry'
-import { ToolParameter } from '../base'
-import { MemoryConfig } from '../../memory/base'
+import type { ToolParameter } from '../base'
+import type { MemoryConfig } from '../../memory/base'
+import type { WorkingMemory } from '../../memory/types/working'
 import { MemoryManager } from '../../memory/manager'
 
 // 记忆操作类型定义
@@ -40,9 +40,9 @@ export class MemoryTool extends Tool {
      * 执行记忆操作
 
     支持的操作：
-    - add: 添加记忆（支持4种类型: working/episodic/semantic/perceptual）
-    - search: 搜索记忆
-    - summary: 获取记忆摘要
+    - add: 添加工作记忆（working）
+    - search: 按 query 搜索工作记忆，limit 默认 5 条
+    - summary: 统计有效工作记忆并预览最近 3 条
 
     暂未实现⬇️
 
@@ -56,12 +56,24 @@ export class MemoryTool extends Tool {
      * @param options 操作的参数
      * @returns
      */
-    execute(action: string, options: Record<string, any>): string {
+    execute(action: string, options: Record<string, any> = {}): string {
         if (action === 'add') return this.addMemory(options)
-        if (action === 'search') return this.searchMemory(options)
-        if (action === 'summary') return this.summaryMemory(options)
+        if (action !== 'search' && action !== 'summary') {
+            return `memoryTool: 当前action ${action}，没有匹配的操作`
+        }
 
-        return `memoryTool: 当前action ${action}，没有匹配的操作`
+        const { workingMemory, enableWorking } = this.memoryManager
+        if (!enableWorking || !workingMemory) return '工作记忆未启用'
+        if (options.memoryType !== undefined && options.memoryType !== 'working') {
+            return '仅支持工作记忆'
+        }
+        try {
+            return action === 'search'
+                ? this.searchMemory(workingMemory, options)
+                : this.summaryMemory(workingMemory)
+        } catch {
+            return '工作记忆读取失败'
+        }
     }
 
     private addMemory({
@@ -73,29 +85,39 @@ export class MemoryTool extends Tool {
         ...metadata
     }: AddMemoryOptions): string {
         try {
-            // TODO: 实现逻辑
-            // if(this.currentSessionId === null) this.
-
-            // 设计记忆管理类
-            let memoryId = this.memoryManager.addMemory(
-                content || '',
+            const memoryId = this.memoryManager.addMemory(
+                content ?? '',
                 memoryType,
                 importance,
                 metadata,
             )
 
-            return '✅ 记忆已添加' + memoryId
-        } catch (error) {
-            return `❌记忆添加失败`
+            return memoryId ? '✅ 记忆已添加' + memoryId : '❌记忆添加失败'
+        } catch {
+            return '❌记忆添加失败'
         }
     }
 
-    private searchMemory(options: Record<string, any>): string {
-        return ''
+    private searchMemory(memory: WorkingMemory, options: Record<string, any>): string {
+        const { query, limit = 5 } = options
+        if (typeof query !== 'string' || !query.trim()) return '请输入搜索关键词'
+        if (!Number.isInteger(limit) || limit < 1) return '搜索数量上限必须为正整数'
+
+        const matches = memory.retrieve(query, limit)
+        if (!matches.length) return '未找到匹配的工作记忆'
+        const results = matches.map(({ id, content }) => `[${id}] ${content}`)
+        return [`找到 ${matches.length} 条工作记忆`, ...results].join('\n')
     }
 
-    private summaryMemory(options: Record<string, any>): string {
-        return ''
+    private summaryMemory(memory: WorkingMemory): string {
+        const active = memory.getActiveMemories()
+        if (!active.length) return '暂无工作记忆（0 条）'
+
+        const recent = active.slice(-3).map(({ content }) => {
+            const text = content.trim().replace(/\s+/g, ' ')
+            return text.replace(/^(.{60}).+$/u, '$1…')
+        })
+        return [`共有 ${active.length} 条工作记忆`, ...recent].join('\n')
     }
 
     /**
