@@ -1,6 +1,6 @@
 <script setup>
 defineOptions({
-    name: 'Play',
+    name: 'SeriesPlayer',
 })
 
 import Video from '../Home/components/Video.vue'
@@ -13,7 +13,7 @@ import Header from './components/Header.vue'
             <Header />
         </div>
         <div class="video">
-            <Video />
+            <Video :key="$route.path" />
         </div>
     </div>
 </template>

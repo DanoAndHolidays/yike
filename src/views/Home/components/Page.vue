@@ -1,7 +1,9 @@
 <script setup>
 import { getAllEpisode } from '@/apis/play'
-import { computed, onMounted, ref, nextTick } from 'vue'
+import { onMounted, ref, nextTick } from 'vue'
 import router from '@/router'
+
+defineOptions({ name: 'EpisodePicker' })
 
 const props = defineProps({
     vid: Number,
@@ -28,7 +30,9 @@ const islastEpisode = (eid) => {
     return watchRecord.lastEpisode === eid
 }
 
+const emit = defineEmits(['restart', 'loaded'])
 const allEpisodeList = ref([])
+const loadMessage = ref('')
 
 // 存放每一集 DOM 元素
 const episodeRefs = {}
@@ -36,15 +40,23 @@ const episodeRefs = {}
 // 存放内容容器 DOM
 const contentWrapper = ref(null)
 
-const getAllEpisodeList = async (vid, page, limit) => {
-    let res = await getAllEpisode(vid, page, limit)
-
-    allEpisodeList.value = await res.data.data.data
-
-    // 下一轮 DOM 更新完成后滚动到最后观看位置
-    nextTick(() => {
+async function loadEpisodes() {
+    loadMessage.value = ''
+    try {
+        const response = await getAllEpisode(props.vid, 1, 1000)
+        const episodes = response.data.data.data
+        if (!Array.isArray(episodes)) throw new Error('剧集数据格式错误')
+        if (!episodes.length) {
+            loadMessage.value = '暂无可选剧集'
+            return
+        }
+        allEpisodeList.value = episodes
+        emit('loaded', episodes[0])
+        await nextTick()
         scrollToLastEpisode()
-    })
+    } catch {
+        loadMessage.value = '剧集加载失败'
+    }
 }
 
 // 滚动到最后观看集数，只在 content 内部滚动
@@ -64,31 +76,30 @@ const scrollToLastEpisode = () => {
     }
 }
 
-onMounted(() => {
-    getAllEpisodeList(props.vid, 1, 1000)
-})
-
-const emit = defineEmits(['onToEpisodeMode'])
+onMounted(loadEpisodes)
 
 const route = useRoute()
 
 const toPlay = (vid, eid) => {
-    emit('onToEpisodeMode', true)
-
-    router.push(`/play/${vid}/${eid}`)
-
-    // console.log('toPlay', vid, eid)
+    const path = `/play/${vid}/${eid}`
+    // 滑动播放不会改写路由，重选起始集时需要显式重置队列。
+    if (route.path === path) emit('restart')
+    else router.push(path)
 }
 </script>
 
 <template>
     <div class="info"><slot></slot></div>
     <div class="container" :style="props.size ? 'height:55vh;' : ''">
+        <div v-if="loadMessage" role="status" class="load-message">
+            {{ loadMessage }}
+            <button type="button" @click="loadEpisodes">重新加载</button>
+        </div>
         <div class="fade-top"></div>
         <div class="content" ref="contentWrapper" :style="props.size ? 'height:45vh;' : ''">
             <div
                 v-for="item in allEpisodeList"
-                :key="item.url"
+                :key="item.eid"
                 :ref="(el) => (episodeRefs[item.eid] = el)"
                 :class="{ wached: isWatched(item.eid), lasted: islastEpisode(item.eid) }"
                 @click="toPlay(item.vid, item.eid)"
@@ -108,6 +119,23 @@ const toPlay = (vid, eid) => {
 </template>
 
 <style lang="scss" scoped>
+.load-message {
+    text-align: center;
+    padding: 16px;
+    color: $text-color-1;
+    position: absolute;
+    inset: 15% 0 auto;
+    z-index: 2;
+
+    button {
+        color: $primary-color;
+        background: transparent;
+        border: none;
+        cursor: pointer;
+        padding: 10px;
+    }
+}
+
 .info {
     margin-top: 10px;
 }

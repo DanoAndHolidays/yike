@@ -1,8 +1,7 @@
 <script setup>
 import { createMessage } from '@/utils/message'
-import { ref, onMounted, watch, computed } from 'vue'
-// import videojs from 'video.js/core.es.js';
-// import 'video.js/dist/video-js.css'
+import { ElMessage } from 'element-plus'
+import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue'
 import ShareDrawer from './ShareDrawer.vue'
 import EndingInfo from './EndingInfo.vue'
 // import toDetial from '@/utils/toDetail'
@@ -22,13 +21,6 @@ const vidStore = useVidStore()
 
 const props = defineProps({
     Playing: {
-        type: Boolean,
-    },
-    videoInfo: {
-        type: String,
-    },
-    videoIsPlaying: {
-        // 似乎是没有用了
         type: Boolean,
     },
     eid: {
@@ -67,8 +59,6 @@ const dramaStore = useDramaStore()
 
 import Page from './Page.vue'
 
-// const videojsIsReady = ref(false)
-
 const friendInfo = ref([
     {
         name: '微信好友',
@@ -100,13 +90,8 @@ const friendInfo = ref([
     },
 ])
 
-// 应用运行信息
-import { useAppStore } from '@/stores/app'
-const appStore = useAppStore()
-
 // 用户信息浏览器存储
 import { useUserStore } from '@/stores/user'
-// import { use } from 'video.js/dist/types/tech/middleware'
 const userStore = useUserStore()
 
 // 处理滑动与点击的冲突
@@ -138,18 +123,34 @@ const handleLike = () => {
 }
 
 const isEnded = ref(false)
+const videoElement = ref(null)
 let player = null
 
-const autoPlay = (playing) => {
-    if (playing) {
-        player.play()
-    } else {
-        player.pause()
+function setMuted(muted) {
+    if (player) player.muted(muted)
+    else videoElement.value.muted = muted
+}
+
+async function autoPlay(playing) {
+    const media = player ?? videoElement.value
+    if (!playing) {
+        media.pause()
+        return
+    }
+    try {
+        await media.play()
+    } catch (error) {
+        // 切集时 pause() 可以中断尚未完成的 play()。
+        if (error.name === 'AbortError' || !videoElement.value || !props.Playing) return
+        if (error.name === 'NotAllowedError') ElMessage.info('点击视频开始播放')
+        else ElMessage.error('视频暂时无法播放')
     }
 }
 
-const autoMute = () => {
-    player.muted(isMute.value)
+function togglePlayback() {
+    const paused = player ? player.paused() : videoElement.value.paused
+    autoPlay(paused)
+    if (!paused) createMessage('暂停播放')
 }
 
 const toggleMute = (e) => {
@@ -157,7 +158,6 @@ const toggleMute = (e) => {
     e.preventDefault()
     isMute.value = !isMute.value
     createMessage(isMute.value ? '静音开启' : '静音解除')
-    player.muted(isMute.value)
 }
 
 const toggleFavorite = (e) => {
@@ -199,7 +199,7 @@ function handleTouchMove(e) {
 }
 
 // 触摸结束事件
-function handleTouchEnd(e) {
+function handleTouchEnd() {
     // console.log('handleTouchEnd')
 
     if (!startX || !startY) return
@@ -208,13 +208,7 @@ function handleTouchEnd(e) {
     if (!isDragging) {
         // console.log('点击，不是滑动')
 
-        if (player.paused()) {
-            player.play()
-            createMessage('继续播放')
-        } else {
-            player.pause()
-            createMessage('暂停播放')
-        }
+        togglePlayback()
     }
 
     startX = 0
@@ -250,7 +244,7 @@ function handleMouseMove(e) {
 }
 
 // 鼠标抬起事件
-function handleMouseUp(e) {
+function handleMouseUp() {
     // console.log('handleMouseUp')
 
     if (!startX || !startY) return
@@ -259,27 +253,24 @@ function handleMouseUp(e) {
     if (!isDragging) {
         // console.log('点击，不是拖动')
 
-        if (player.paused()) {
-            player.play()
-            createMessage('继续播放')
-        } else {
-            player.pause()
-            createMessage('暂停播放')
-        }
+        togglePlayback()
     }
 
     startX = 0
     startY = 0
 }
 
+function onPlay() {
+    dramaStore.updateWatchRecord(props.vid, props.eid)
+    isEnded.value = false
+}
+
+function onEnded() {
+    isEnded.value = true
+}
+
 onMounted(() => {
-    // 确保 videojs 已通过 CDN 加载
-    if (typeof window.videojs === 'undefined') {
-        console.error('video.js 未加载，请检查 CDN 引入')
-        return
-    }
-    // 添加初始化宽和高，否则加载播放器的时候会闪一下,添加了还是哈
-    let options = {
+    const options = {
         height: '1415',
         width: '795.94',
         aspectRatio: '9:16',
@@ -294,42 +285,46 @@ onMounted(() => {
             pictureInPictureToggle: false,
             remainingTimeDisplay: false,
         },
-        userAction: {
-            click: true,
+        userActions: {
+            click: false,
             doubleClick: false,
         },
         controls: true,
     }
-    player = window.videojs(props.videoInfo, options, function onPlayerReady() {
-        emit('onVideoReady', 1)
-        appStore.setIsReady()
-    })
-    // 添加播放器事件监听
-    player.on('play', () => {
-        dramaStore.updateWatchRecord(props.vid, props.eid)
-        isEnded.value = false
-    })
-
-    player.on('pause', () => {
-        // console.log()
-    })
-
-    player.muted(isMute.value)
-
-    player.on('ended', function () {
-        isEnded.value = true
-    })
-
-    // console.log('视频组件准备完毕')
-})
-onMounted(() => {
-    autoPlay(props.Playing)
-    autoMute()
+    // CDN 不可用时，继续使用原生 video 播放。
+    if (typeof window.videojs === 'function') {
+        player = window.videojs(videoElement.value, options)
+    }
+    if (player) {
+        setMuted(isMute.value)
+        player.on('play', onPlay)
+        player.on('ended', onEnded)
+        // Video.js 的 ready 可能早于新视频源就绪，切集时要以媒体事件为准。
+        player.one('loadedmetadata', () => autoPlay(props.Playing))
+    } else {
+        videoElement.value.addEventListener('play', onPlay)
+        videoElement.value.addEventListener('ended', onEnded)
+        setMuted(isMute.value)
+        autoPlay(props.Playing)
+    }
 })
 
-watch(props, () => {
-    autoPlay(props.Playing)
-    autoMute()
+watch(
+    () => props.Playing,
+    (playing) => {
+        if (!player || player.readyState() > 0) autoPlay(playing)
+    },
+)
+watch(isMute, setMuted)
+
+onBeforeUnmount(() => {
+    if (player) {
+        player.dispose()
+    } else {
+        videoElement.value.removeEventListener('play', onPlay)
+        videoElement.value.removeEventListener('ended', onEnded)
+        videoElement.value.pause()
+    }
 })
 
 const shareFriendNum = ref(0)
@@ -342,7 +337,13 @@ const handleShare = (e) => {
     console.log(shareFriendNum.value)
 }
 
-const emit = defineEmits(['onEpisode', 'onVideoReady'])
+const emit = defineEmits(['onEpisode', 'restart'])
+
+const restartSeries = () => {
+    isEpisode.value = false
+    emit('onEpisode', false)
+    emit('restart')
+}
 
 const handleShareClick = () => {
     isEpisode.value = true
@@ -457,7 +458,7 @@ const openEpisodeMode = () => {
                         <div class="button-group">
                             <button @click="openEpisodeMode">详情</button>
                         </div>
-                        <Page :vid="props.vid" @on-to-episode-mode="openEpisodeMode">
+                        <Page :vid="props.vid" @restart="restartSeries">
                             <div>全{{ props.episode_total }}集</div>
                         </Page>
                     </div>
@@ -478,9 +479,9 @@ const openEpisodeMode = () => {
             @mouseup.prevent="handleMouseUp"
         >
             <video
-                :id="props.videoInfo"
+                ref="videoElement"
                 webkit-playsinline="true"
-                playsinline="ture"
+                playsinline
                 class="vjs-control-bar video-js"
                 preload="auto"
                 muted
@@ -538,6 +539,7 @@ const openEpisodeMode = () => {
         height: calc(100% - $tab-bar-height);
         width: 100%;
         .video-js {
+            width: 100%;
             height: 100%;
             border: 0;
         }

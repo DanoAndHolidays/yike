@@ -1,111 +1,87 @@
 <script setup>
-import PlayBar from './PlayBar.vue'
-import {
-    computed,
-    onActivated,
-    onBeforeMount,
-    onBeforeUnmount,
-    onDeactivated,
-    onMounted,
-    ref,
-    watch,
-} from 'vue'
-import { createMessage } from '@/utils/message.ts'
-import updateVideoList from '@/utils/handleVideo'
-import LoadingPage from './LoadingPage.vue'
-
-import { debounce } from 'lodash-es'
-
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-const route = useRoute()
+import { debounce } from 'lodash-es'
+import { ElMessage } from 'element-plus'
+import { useAppStore } from '@/stores/app'
+import { useDramaInfo } from '@/stores/useDramaInfo'
+import { createMessage } from '@/utils/message'
+import createVideoQueue from '@/utils/handleVideo'
+import LoadingPage from './LoadingPage.vue'
+import PlayBar from './PlayBar.vue'
 
-const playMode = computed(() => {
-    if (route.params.vid && route.params.eid) {
-        console.log('playMode', true)
-        return true
-    }
-    console.log('playMode', false)
-    return false
-})
-const vid_ref = ref(route.params.vid)
-const eid_ref = ref(route.params.eid)
+defineOptions({ name: 'VideoFeed' })
 
-// 处理交互的数据
+const appStore = useAppStore()
+const dramaInfo = useDramaInfo()
+const { vid, eid } = useRoute().params
+let nextPage = createVideoQueue(vid, eid)
+let disposed = false
+
 const isDragging = ref(false)
-const startY = ref(0)
 const currentY = ref(0)
 const offsetY = ref(0)
+const SWIPE_THRESHOLD = 80
 
-// 维护渲染用的队列
 const curIndex = ref(0)
 const videoInfoList = ref([])
 const videoElement = ref(null)
+const loading = ref(false)
+const loadMessage = ref('')
+const pageNumber = ref(0)
 
-/**
- * 由于没有专门用于批量请求eid信息的接口，我只能使用获取剧集播放地址的接口来间接获取剧集信息，
- * 但是对于大量的剧集信息，想要通过这一个接口来获取是很困难的，会造成流量很大，
- * 我的想法是本地存储一部分之前通过随机获取的剧集信息，这样就能减少发送请求的次数.
- */
-// 存储剧集信息
-import { useDramaInfo } from '@/stores/useDramaInfo'
-const dramaInfo = useDramaInfo()
-
-/**
- * 这部分倒底是做什么的我已经不记得了，我也不敢动...
- * 没用了
- */
-// // 存储当前的短剧信息，用于获取剧集信息
-// import { useEpisodeStore } from '@/stores/episode'
-// const episodeStore = useEpisodeStore()
-
-// const updataCurEpisodeInfo = (obj) => {
-//     episodeStore.updata(obj)
-// }
-
-// 目标切换距离
-const TARGGET_Y = ref(80)
-// 用于保证切换到制定视频，不会因为默认事件而影响
-// const TIME_INTEVAL = ref(400)
-
-const isRequiring = ref(false)
-
-const _requireNew = async (vid, eid) => {
-    isRequiring.value = true
-    if (vid && eid) {
-        videoInfoList.value = await updateVideoList(vid, eid)
-        // console.log('有参数', videoInfoList.value)
-    } else {
-        videoInfoList.value = await updateVideoList()
-        // console.log('🈚参数', videoInfoList.value)
+async function loadPage() {
+    if (loading.value || disposed) return
+    loading.value = true
+    loadMessage.value = ''
+    try {
+        const page = await nextPage()
+        if (disposed) return
+        if (!page.length) {
+            if (videoInfoList.value.length) {
+                ElMessage.info(vid && eid ? '已是最后一集' : '暂无更多视频')
+            } else {
+                loadMessage.value = '暂无可播放的剧集'
+            }
+            return
+        }
+        page.forEach((item) => dramaInfo.updateDramaInfo(item))
+        videoInfoList.value = page
+        pageNumber.value++
+        curIndex.value = 0
+        await nextTick()
+        scrollToCurrent(false)
+    } catch {
+        if (disposed) return
+        if (videoInfoList.value.length) {
+            ElMessage.error('加载失败，请再次上滑重试')
+        } else {
+            loadMessage.value = '视频加载失败，请稍后重试'
+        }
+    } finally {
+        loading.value = false
+        if (!disposed) appStore.setIsReady()
     }
-
-    videoInfoList.value.forEach((item) => {
-        dramaInfo.updateDramaInfo(item)
-    })
-    isRequiring.value = false
-    // updataCurEpisodeInfo(videoInfoList.value[curIndex.value])
 }
 
-const requireNew = debounce(_requireNew, 100)
+function retry() {
+    nextPage = createVideoQueue(vid, eid)
+    loadPage()
+}
 
-const next = async () => {
+const next = () => {
+    if (loading.value || !videoInfoList.value.length) return
     if (curIndex.value < videoInfoList.value.length - 1) {
         curIndex.value++
-        // showMessage('next:' + curIndex.value)
         scrollToCurrent()
     } else {
-        createMessage('到底了')
-        await requireNew(route.params.vid, route.params.eid)
-        setTimeout(() => {
-            curIndex.value = 0
-            scrollToCurrent()
-        }, 400)
+        loadPage()
     }
 }
 
 const prev = () => {
+    if (loading.value || !videoInfoList.value.length) return
     if (curIndex.value > 0) {
-        // showMessage('上滑 → 上一个')
         curIndex.value--
         scrollToCurrent()
     } else {
@@ -113,169 +89,53 @@ const prev = () => {
     }
 }
 
-/**
- * @description
- * @param {Boolen} option 默认为true：丝滑滚动，false：取消
- */
-const scrollToCurrent = (option = true) => {
-    // console.log(videoElement.value)
-
-    if (videoElement.value) {
-        const videoElementRef = videoElement.value.getBoundingClientRect()
-
-        const videoHeight = videoElementRef.height
-        // showMessage(curIndex.value * videoHeight)
-        if (option) {
-            videoElement.value.scrollTo({
-                top: curIndex.value * videoHeight,
-                behavior: 'smooth',
-            })
-        } else {
-            videoElement.value.scrollTo({
-                top: curIndex.value * videoHeight,
-            })
-        }
-    }
+function scrollToCurrent(smooth = true) {
+    const container = videoElement.value
+    container?.scrollTo({
+        top: curIndex.value * container.clientHeight,
+        behavior: smooth ? 'smooth' : 'instant',
+    })
 }
 
-const _moveWithScroll = () => {
-    if (videoElement.value) {
-        const videoElementRef = videoElement.value.getBoundingClientRect()
+const moveWithScroll = debounce(() => {
+    const container = videoElement.value
+    if (container) container.scrollTop = curIndex.value * container.clientHeight - offsetY.value
+}, 5)
 
-        const videoHeight = videoElementRef.height
-
-        // 根据用户的移动距离 (offsetY) 计算应该滚动的距离
-        // 这里根据 offsetY 来调整滚动位置
-        const scrollDistance = curIndex.value * videoHeight - offsetY.value
-
-        // 应用滚动效果，使用平滑过渡
-        // showMessage(scrollDistance)
-        videoElement.value.scrollTo({
-            top: scrollDistance,
-            behavior: 'smooth',
-        })
-    }
-}
-
-const moveWithScroll = debounce(_moveWithScroll, 5)
-
-// 触摸开始
-const onTouchStart = (e) => {
-    // e.stopPropagation()
+function startDrag(e) {
+    if (loading.value || !videoInfoList.value.length) return
     e.preventDefault()
     isDragging.value = true
-    startY.value = e.touches[0].clientY
-    currentY.value = startY.value
+    currentY.value = (e.touches?.[0] ?? e).clientY
 }
 
-// 触摸移动
-const onTouchMove = (e) => {
-    // e.stopPropagation()
-    // e.preventDefault()
+function moveDrag(e) {
     if (!isDragging.value) return
-    // console.log('正在移动')
-
-    const y = e.touches[0].clientY
-    // console.log(y, currentY.value, offsetY.value)
-
+    const y = (e.touches?.[0] ?? e).clientY
     offsetY.value += y - currentY.value
     currentY.value = y
-
     moveWithScroll()
 }
 
-// 触摸结束
-const onTouchEnd = (e) => {
-    // e.stopPropagation()
-    e.preventDefault()
+function endDrag() {
     if (!isDragging.value) return
-
     isDragging.value = false
-    // 根据滑动距离判断是否切换
-    if (offsetY.value > TARGGET_Y.value) {
-        prev()
-    } else if (offsetY.value < -TARGGET_Y.value) {
-        next()
-    } else {
-        scrollToCurrent()
-    }
-
+    moveWithScroll.cancel()
+    if (offsetY.value > SWIPE_THRESHOLD) prev()
+    else if (offsetY.value < -SWIPE_THRESHOLD) next()
+    else scrollToCurrent()
     offsetY.value = 0
 }
 
-// 鼠标事件（用于桌面端测试)
-const onMouseDown = (e) => {
-    // e.stopPropagation()
-    // showMessage(e)
-    isDragging.value = true
-    startY.value = e.clientY
-    currentY.value = startY.value
-}
-
-const onMouseMove = (e) => {
-    e.stopPropagation()
-    if (!isDragging.value) return
-    // console.log('正在移动')
-
-    const y = e.clientY
-    // console.log(y, currentY.value, offsetY.value)
-
-    offsetY.value += y - currentY.value
-    currentY.value = y
-
-    moveWithScroll()
-}
-
-const onMouseEnd = (e) => {
-    e.stopPropagation()
-    // console.log('点击结束', e)
-    // showMessage('move:' + offsetY.value)
-    if (!isDragging.value) return
-
-    isDragging.value = false
-    // 根据滑动距离判断是否切换
-    if (offsetY.value > TARGGET_Y.value) {
-        prev()
-    } else if (offsetY.value < -TARGGET_Y.value) {
-        next()
-    } else {
-        // 滚动到当前视频
-        scrollToCurrent()
-    }
-
-    offsetY.value = 0
-}
-
-const _handleWheel = (e) => {
-    e.preventDefault()
-    const delta = e.deltaY
-    if (delta > 0) {
-        // 向下滚动
-        next()
-    } else {
-        // 向上滚动
-        prev()
-    }
-}
-
-const handleWheel = debounce(_handleWheel, 200)
+const handleWheel = debounce((e) => {
+    if (e.deltaY > 0) next()
+    if (e.deltaY < 0) prev()
+}, 200)
 
 const keyupHandle = (e) => {
-    e.preventDefault()
-    if (e.key === 'ArrowDown') {
-        next()
-    } else if (e.key === 'ArrowUp') {
-        prev()
-        // console.log('shit')
-    }
+    if (e.key === 'ArrowDown') next()
+    if (e.key === 'ArrowUp') prev()
 }
-
-// const wheelHandle = (e) => {}
-
-onBeforeMount(async () => {
-    await requireNew(route.params.vid, route.params.eid)
-    // console.log(videoInfoList.value)
-})
 
 const addKeyAndWheelEvent = () => {
     // 添加键盘事件支持
@@ -286,59 +146,23 @@ const addKeyAndWheelEvent = () => {
 const removeKeyAndWheelEvent = () => {
     window.removeEventListener('keyup', keyupHandle)
     window.removeEventListener('wheel', handleWheel)
+    handleWheel.cancel()
+    moveWithScroll.cancel()
 }
-watch(route, () => {
-    requireNew(route.params.vid, route.params.eid)
-    curIndex.value = 0
-    createMessage('切换中...')
-})
 
 onMounted(() => {
-    scrollToCurrent()
     addKeyAndWheelEvent()
-})
-
-onActivated(() => {
-    scrollToCurrent()
-    addKeyAndWheelEvent()
+    loadPage()
 })
 
 onBeforeUnmount(() => {
+    disposed = true
     removeKeyAndWheelEvent()
 })
 
-onDeactivated(() => {
-    removeKeyAndWheelEvent()
-})
-
-const isEpisodeDrawerOpen = ref(false)
-
-const handleOnEpisode = (e) => {
-    if (e) {
-        isEpisodeDrawerOpen.value = true
-        removeKeyAndWheelEvent()
-    } else {
-        isEpisodeDrawerOpen.value = false
-        addKeyAndWheelEvent()
-    }
-}
-
-const readyVideoNum = ref(0)
-
-const videosIsReady = computed(() => {
-    if (
-        readyVideoNum.value >= videoInfoList.value.length &&
-        videoInfoList.value.length != 0 &&
-        !isRequiring.value
-    ) {
-        return true
-    } else {
-        return false
-    }
-})
-
-const handleVideoReady = (e) => {
-    readyVideoNum.value += e
+const handleOnEpisode = (open) => {
+    if (open) removeKeyAndWheelEvent()
+    else addKeyAndWheelEvent()
 }
 </script>
 
@@ -346,29 +170,28 @@ const handleVideoReady = (e) => {
     <div
         ref="videoElement"
         class="video-container"
-        @touchstart="onTouchStart"
-        @touchmove="onTouchMove"
-        @touchend="onTouchEnd"
-        @mousedown="onMouseDown"
-        @mousemove="onMouseMove"
-        @mouseup="onMouseEnd"
-        @mouseleave="onMouseEnd"
+        @touchstart="startDrag"
+        @touchmove="moveDrag"
+        @touchend="endDrag"
+        @touchcancel="endDrag"
+        @mousedown="startDrag"
+        @mousemove="moveDrag"
+        @mouseup="endDrag"
+        @mouseleave="endDrag"
     >
-        <Transition>
-            <KeepAlive>
-                <div class="loading-page" v-if="!videosIsReady">
-                    <LoadingPage />
-                </div>
-            </KeepAlive>
-        </Transition>
+        <div v-if="loadMessage" class="load-message" role="status" @touchstart.stop @touchend.stop>
+            <p>{{ loadMessage }}</p>
+            <button type="button" @click="retry">重新加载</button>
+        </div>
+        <LoadingPage v-else-if="!videoInfoList.length" class="loading-page" />
+        <div v-else-if="loading" class="loading-more" role="status">正在加载下一页…</div>
 
         <PlayBar
-            @onVideoReady="handleVideoReady"
             @onEpisode="handleOnEpisode"
+            @restart="retry"
             class="play"
             v-for="(video, index) in videoInfoList"
-            :key="video.eid"
-            :videoInfo="`video${video.title}${video.eid}`"
+            :key="`${pageNumber}-${index}`"
             :eid="video.eid"
             :episode="video.episode"
             :episode_total="video.episode_total"
@@ -384,30 +207,11 @@ const handleVideoReady = (e) => {
 </template>
 
 <style scoped lang="scss">
-.v-enter-active,
-.v-leave-active {
-    transition: opacity 0.3s ease;
-}
-
-.v-enter-from,
-.v-leave-to {
-    opacity: 0;
-}
 .video-container {
     height: 100vh;
-    overflow: scroll;
+    overflow: hidden;
     position: relative;
 
-    /* 隐藏默认的滚动条样式 */
-    scrollbar-width: none;
-    /* Firefox */
-    -ms-overflow-style: none;
-
-    /* IE and Edge */
-    &::-webkit-scrollbar {
-        display: none;
-        /* Chrome, Safari, and Opera */
-    }
     .play {
         height: calc(100vh);
         overflow: hidden;
@@ -420,8 +224,32 @@ const handleVideoReady = (e) => {
         width: 100%;
     }
 
-    .unshow {
-        display: none;
+    .load-message {
+        height: 100%;
+        display: grid;
+        justify-items: center;
+        align-content: center;
+        gap: 16px;
+        color: $text-color-1;
+
+        button {
+            padding: 10px 22px;
+            border: 0;
+            border-radius: 6px;
+            background: $primary-color;
+            color: $text-color-1;
+            cursor: pointer;
+        }
+    }
+
+    .loading-more {
+        position: fixed;
+        bottom: calc($tab-bar-height + 16px);
+        width: 100%;
+        max-width: 500px;
+        text-align: center;
+        color: $text-color-1;
+        z-index: 15;
     }
 }
 </style>

@@ -1,27 +1,19 @@
 <script setup>
-// import PlayBar from '@/views/Layout/components/PlayBar.vue'
+import { useRoute } from 'vue-router'
 import Start from '@/views/Start/index.vue'
 import TabBar from './components/TabBar.vue'
-// import Start from '@/views/Start/index.vue'
-// import { ref } from 'vue'
-import Detail from '@/views/Detail/index.vue'
 import { useAppStore } from '@/stores/app'
+
+defineOptions({ name: 'AppLayout' })
+
+const route = useRoute()
 const appStore = useAppStore()
-
-import { useVidStore } from '@/stores/user'
-const vidStore = useVidStore()
-
-import { ref } from 'vue'
-// appStore.setIsReady()
-
-const isReady = appStore.getIsReady()
-
-const keepAliveList = ref(['Mine', 'Category', 'Upload'])
+const keepAliveList = ['Mine', 'Category', 'Upload']
 </script>
 
 <template>
     <div class="parent-container" id="parent-container">
-        <Start v-if="!isReady" class="start" />
+        <Start v-if="!appStore.isReady && ['Home', 'Play'].includes(route.name)" class="start" />
         <div class="view">
             <router-view v-slot="{ Component }">
                 <keep-alive :include="keepAliveList">
